@@ -52,6 +52,31 @@ class PrivateGuideTests(unittest.TestCase):
             self.assertEqual(report['sources']['iptv-epg']['status'], 'ok')
             self.assertTrue(output.exists())
 
+    def test_empty_provider_channel_preserves_id_with_country_qualified_fallback(self):
+        provider = feed([], 'provider/2', 'TVP 2')
+        fallback = feed([p(0, 'Nieuws')], 'TVP2.pl', 'TVP 2')
+        with tempfile.TemporaryDirectory() as temp:
+            provider_path = Path(temp) / 'provider.xml.gz'
+            provider_path.write_bytes(provider)
+            output = Path(temp) / 'pl.xml.gz'
+            with patch('private_guide.download', return_value=fallback):
+                private_guide.generate('PL', output, [f'file={provider_path}', 'epg-ovh'], NOW)
+            root = ET.fromstring(gzip.decompress(output.read_bytes()))
+            self.assertEqual(root.find('channel').get('id'), 'provider/2')
+            self.assertEqual(root.find('programme').get('channel'), 'provider/2')
+
+    def test_regional_variants_stay_separate_even_with_shared_programmes(self):
+        from addon import parse
+
+        programmes = [p(0, 'Nieuws'), p(1, 'Sport')]
+        for channel_id in ('TVP2.be', 'TVP2.pl@West'):
+            with self.subTest(channel_id=channel_id):
+                first, _ = parse(feed(programmes, 'TVP2.pl', 'TVP 2'), NOW)
+                extra, _ = parse(feed(programmes + [p(2, 'Regionieuws')], channel_id, 'TVP 2'), NOW)
+                private_guide.merge(first, extra, region='PL')
+                self.assertEqual(set(first), {'TVP2.pl', channel_id})
+                self.assertEqual(len(first['TVP2.pl']['programmes']), 2)
+
     def test_required_source_failure_keeps_previous_guide(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / 'pl.xml.gz'

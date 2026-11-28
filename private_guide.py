@@ -115,7 +115,17 @@ def matching_schedule(primary, secondary):
     return len(titles) >= 2
 
 
-def merge(guide, incoming, aliases=None):
+def channel_variant(channel_id):
+    stem, _, variant = channel_id.lower().partition('@')
+    station, _, suffix = stem.rpartition('.')
+    country = suffix.upper()
+    if country == 'GB':
+        country = 'UK'
+    return (station, country if country in REGIONS else None,
+            None if variant in {'', 'sd', 'hd', 'fhd', 'uhd', '4k', '8k'} else variant)
+
+
+def merge(guide, incoming, aliases=None, region=None):
     """Keep the first source's IDs and schedule when they can be corroborated."""
     aliases = aliases or {}
 
@@ -139,11 +149,22 @@ def merge(guide, incoming, aliases=None):
                 continue
         else:
             matches = stations.get(key, [])
-            if key and len(matches) == 1 and incoming_counts[key] == 1 and matching_schedule(
-                    guide[matches[0]]['programmes'], item['programmes']):
-                target = matches[0]
-                stats['matched_different_id'] += 1
-            else:
+            if key and len(matches) == 1 and incoming_counts[key] == 1:
+                candidate = matches[0]
+                _, primary_country, primary_variant = channel_variant(candidate)
+                station, secondary_country, secondary_variant = channel_variant(channel_id)
+                same_variant = (primary_variant == secondary_variant and
+                                (not primary_country or not secondary_country or primary_country == secondary_country))
+                original = guide[candidate]['programmes']
+                # An empty provider schedule can't corroborate times. Require a
+                # country-qualified fallback ID that independently spells the station name.
+                verified_empty = (not original and region and secondary_country == region and
+                                  (not primary_country or primary_country == region) and
+                                  not secondary_variant and station_key(station) == key and item['programmes'])
+                if same_variant and (verified_empty or matching_schedule(original, item['programmes'])):
+                    target = candidate
+                    stats['matched_different_id'] += 1
+            if target == channel_id:
                 guide[channel_id] = item
                 stats['channels_added'] += 1
                 stats['programmes_added'] += len(item['programmes'])
@@ -186,13 +207,13 @@ def generate(region, output, requested=None, now=None, use_aliases=False):
             for index, url in enumerate(m3u_epg_urls(value), 1):
                 source = f'{label}-{index}'
                 try:
-                    channels, _ = parse(download(url), now)
+                    channels, _ = parse(download(url), now, include_empty=True)
                 except SOURCE_ERRORS:
                     reports[source] = {'status': 'unavailable'}
                     print(f'{source}: unavailable or no usable programmes', file=sys.stderr)
                     continue
                 reports[source] = {'status': 'ok', 'channels': len(channels),
-                                   **merge(guide, channels, aliases)}
+                                   **merge(guide, channels, aliases, region)}
                 applied = True
             if not applied:
                 raise ValueError('no usable M3U guide sources')
@@ -203,14 +224,15 @@ def generate(region, output, requested=None, now=None, use_aliases=False):
                     raw = read_feed(stream)
             else:
                 raw = download(os.environ[value] if kind == 'env' else value)
-            channels, _ = parse(raw, now)
+            channels, _ = parse(raw, now, include_empty=bool(kind))
         except SOURCE_ERRORS:
             print(f'{label}: unavailable or no usable programmes', file=sys.stderr)
             if kind:
                 raise ValueError('required guide source unavailable') from None
             reports[label] = {'status': 'unavailable'}
             continue
-        reports[label] = {'status': 'ok', 'channels': len(channels), **merge(guide, channels, aliases)}
+        reports[label] = {'status': 'ok', 'channels': len(channels), **merge(guide, channels, aliases, region)}
+    guide = {cid: channel for cid, channel in guide.items() if channel['programmes']}
     if not guide:
         raise ValueError('no usable guide sources')
 

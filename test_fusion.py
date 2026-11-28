@@ -65,6 +65,14 @@ class FusionTests(unittest.TestCase):
         self.assertEqual(shows, [p(0, 'Nieuws')])
         self.assertEqual(stats['overlap_conflicts'], 2)
 
+    def test_secondary_duplicates_and_overlaps_keep_first_schedule(self):
+        programme = p(2, 'Film')
+        shows, stats = combine_programmes([p(5, 'Nieuws')], [
+            programme, p(2, 'Film', 'Beschrijving'), p(2.5, 'Conflict'), p(6, 'Sport')])
+        self.assertEqual([show[2] for show in shows], ['Film', 'Nieuws', 'Sport'])
+        self.assertEqual(shows[0][3], 'Beschrijving')
+        self.assertEqual(stats, {'programmes_added': 2, 'metadata_enriched': 1, 'overlap_conflicts': 1})
+
     def test_same_id_different_country_or_name_not_merged(self):
         source = {'station': {'name': 'SBS 6', 'programmes': [p(0)]}}
         secondary = {'station': {'name': 'SBS 9', 'programmes': [p(1)]}}

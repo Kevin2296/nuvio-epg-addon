@@ -5,6 +5,7 @@ Never guess between broadcasters based solely on an abbreviated name.
 """
 from __future__ import annotations
 
+from heapq import merge
 import re
 import unicodedata
 
@@ -30,17 +31,31 @@ def combine_programmes(primary: list, secondary: list) -> tuple[list, dict]:
     The main feed remains authoritative about programme identity and times.
     A secondary broadcast with the same time but different title never replaces it.
     """
-    accepted = list(sorted(primary, key=lambda x: (x[0], x[1])))
+    order = lambda p: p[:2]
+    accepted = sorted(primary, key=order)
+    additions = []
+    first = 0
     enriched = 0
-    added = 0
     conflicts = 0
-    for candidate in sorted(secondary, key=lambda x: (x[0], x[1])):
+    for candidate in sorted(secondary, key=order):
         start, end, title = candidate[:3]
-        clashes = [(i, p) for i, p in enumerate(accepted)
-                   if p[0] < end and start < p[1]]
+        while first < len(accepted) and accepted[first][1] <= start:
+            first += 1
+        clashes = []
+        if additions and additions[-1][1] > start:
+            clashes.append((additions, len(additions) - 1))
+        for index in range(first, len(accepted)):
+            existing = accepted[index]
+            if existing[0] >= end:
+                break
+            if existing[1] > start:
+                clashes.append((accepted, index))
+                if len(clashes) == 2:
+                    break
         if clashes:
             if len(clashes) == 1:
-                i, existing = clashes[0]
+                entries, i = clashes[0]
+                existing = entries[i]
                 if existing[0] == start and existing[1] == end and normalized(existing[2]) == normalized(title):
                     # Enrich individual fields while keeping primary title, time
                     # and already-present values. Never replace a known genre with
@@ -56,15 +71,14 @@ def combine_programmes(primary: list, secondary: list) -> tuple[list, dict]:
                             current[index] = incoming[index]
                             changed = True
                     if changed:
-                        accepted[i] = tuple(current)
+                        entries[i] = tuple(current)
                         enriched += 1
                     continue
             conflicts += 1
             continue
-        accepted.append(candidate)
-        added += 1
-    return sorted(accepted, key=lambda x: (x[0], x[1])), {
-        'programmes_added': added, 'metadata_enriched': enriched,
+        additions.append(candidate)
+    return list(merge(accepted, additions, key=order)), {
+        'programmes_added': len(additions), 'metadata_enriched': enriched,
         'overlap_conflicts': conflicts
     }
 
