@@ -143,26 +143,30 @@ def safe_detail(value: str, limit: int) -> str:
     return value[:limit]
 
 
-def parse(raw: bytes, now: datetime):
+def parse(raw: bytes, now: datetime, *, include_empty: bool = False):
     """Return whitelisted channel names and valid schedules; never pass URLs through."""
     names, programmes = {}, defaultdict(list)
     end = now + timedelta(days=WINDOW_DAYS)
     invalid = 0
     raw = xml_bytes(raw)
-    root_tag = None
+    root = None
+    depth = 0
     for event, node in ET.iterparse(io.BytesIO(raw), events=('start', 'end')):
-        if root_tag is None:
-            root_tag = node.tag
-            if root_tag != 'tv':
-                raise ValueError('XML root')
-        if event != 'end':
+        if event == 'start':
+            if root is None:
+                root = node
+                if root.tag != 'tv':
+                    raise ValueError('XML root')
+            depth += 1
+            continue
+        depth -= 1
+        if depth != 1:
             continue
         if node.tag == 'channel':
             cid = node.get('id', '')
             name = text(node, 'display-name', 100)
             if cid and len(cid) <= 256 and name:
                 names[cid] = name
-            node.clear()
         elif node.tag == 'programme':
             try:
                 start, stop = timestamp(node.get('start', '')), timestamp(node.get('stop', ''))
@@ -183,7 +187,7 @@ def parse(raw: bytes, now: datetime):
                     programmes[cid].append((start, stop, title, desc, category, subtitle, episode))
             except ValueError:
                 invalid += 1
-            node.clear()
+        root.remove(node)
     result = {}
     overlaps = 0
     for cid, items in programmes.items():
@@ -211,13 +215,18 @@ def parse(raw: bytes, now: datetime):
             last_stop = stop
         if accepted:
             result[cid] = {'name': names[cid], 'programmes': accepted}
+    scheduled = len(result)
+    if include_empty:
+        for cid, name in names.items():
+            if cid not in result:
+                result[cid] = {'name': name, 'programmes': []}
     if not result:
         raise ValueError('no usable programmes')
     current = sum(any(p[0] <= now < p[1] for p in ch['programmes']) for ch in result.values())
     with_desc = sum(any(p[3] for p in ch['programmes']) for ch in result.values())
     latest = max((p[1] for ch in result.values() for p in ch['programmes']), default=now)
-    return result, {'declared_channels': len(names), 'channels_with_schedule': len(result),
-                    'channels_on_air_now': current, 'channels_without_current_programme': len(result) - current,
+    return result, {'declared_channels': len(names), 'channels_with_schedule': scheduled,
+                    'channels_on_air_now': current, 'channels_without_current_programme': scheduled - current,
                     'channels_with_descriptions': with_desc,
                     'latest_programme_end': iso(latest),
                     'invalid_programmes': invalid, 'overlaps_removed': overlaps}
