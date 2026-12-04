@@ -9,7 +9,10 @@ on:
     branches: [main]
     paths: [addon.py, test_addon.py, .github/workflows/update-guide.yml]
   schedule:
-    - cron: '17 */6 * * *'
+    # GitHub drops many scheduled runs on busy hours (only about one of four 6-hourly runs
+    # actually ran). Asking every hour at quiet minutes keeps the guide at most a few hours old.
+    - cron: '23 * * * *'
+    - cron: '53 */3 * * *'
 
 permissions:
   contents: write
