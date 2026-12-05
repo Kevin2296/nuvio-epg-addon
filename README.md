@@ -108,3 +108,8 @@ Combineer op TrueNAS een eigen XMLTV-feed met regionale gidsen. Zie [Een privég
 ### v1.2: worldwide XMLTV discovery
 
 `epg/index.json` lists available country feeds and their maximum programme end. `epg/world.xml.gz` combines all successfully loaded regions; `epg/all.xml.gz` remains the legacy six-region guide for compatibility. Prefer individual region feeds on memory-constrained TV devices. Coverage depends on upstream sources; no channel category is filtered by this feature. Conflicting worldwide IDs retain their first entry, with originals available in country feeds. Ziggo/KPN imports require an independently authorised XMLTV export (local supplement); no provider authentication or scraping is added.
+
+
+### v1.2.1: catch-up history and publication protection
+
+The scheduled generator retains completed broadcasts for up to seven days on channels with matching IDs and names. History grows as snapshots accumulate; no historical programmes are invented. The workflow rejects publication if an established region (at least five scheduled channels) loses more than 20% of scheduled or current-programme coverage against the previous snapshot. Regional provider outages can therefore delay publication until recovery or an explicitly reviewed baseline reset. Local generation without these options retains its previous behaviour.
