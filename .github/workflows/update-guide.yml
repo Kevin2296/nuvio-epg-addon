@@ -3,6 +3,7 @@ name: Update public EPG addon
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
     branches: [main]
     paths: [addon.py, epg_fusion.py, private_guide.py, test_addon.py, test_fusion.py, test_private_guide.py, .github/workflows/update-guide.yml]
   push:
@@ -18,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: epg-publication
+  group: ${{ github.event_name == 'pull_request' && format('epg-check-{0}', github.event.pull_request.number) || 'epg-publication' }}
   cancel-in-progress: false
 
 jobs:
@@ -48,7 +49,7 @@ jobs:
           set -euo pipefail
           git fetch --depth=1 origin epg-data
           git show FETCH_HEAD:public/quality.json > /tmp/epg-previous-quality.json
-          python3 addon.py --output public --history --previous-quality /tmp/epg-previous-quality.json
+          python3 addon.py --output public --discover --history --previous-quality /tmp/epg-previous-quality.json
       - name: Publish generated snapshot only
         shell: bash
         run: |

@@ -104,3 +104,53 @@ def combine_channels(primary: dict, secondary: dict) -> tuple[dict, dict]:
         for key, value in stats.items():
             report[key] += value
     return merged, report
+
+
+
+def combine_regional_channels(primary: dict, secondary: dict) -> tuple[dict, dict]:
+    """Cross-ID enrichment only with unique names and independent schedule evidence.
+
+    Keep both original IDs for playlist compatibility. Never infer a match from
+    an abbreviation or from schedule length. Exact-ID fusion remains unchanged.
+    """
+    merged, report = combine_channels(primary, secondary)
+    report['cross_id_matches'] = 0
+
+    def identity(item):
+        # A plus sign distinguishes timeshift and premium channel variants.
+        return normalized(item['name'].replace('+', ' plus '))
+
+    def index(channels):
+        result = {}
+        for cid, item in channels.items():
+            key = identity(item)
+            if key:
+                result.setdefault(key, []).append(cid)
+        return result
+
+    left, right = index(primary), index(secondary)
+    for key, ids in left.items():
+        others = right.get(key, [])
+        if len(ids) != 1 or len(others) != 1:
+            continue
+        a, b = ids[0], others[0]
+        if a == b or a in secondary or b in primary:
+            continue
+        # Reject explicit non-quality variants even if the display names agree.
+        def variant(cid):
+            return cid.partition('@')[2].casefold()
+        if any(variant(cid) not in ('', 'hd', 'sd', 'fhd', 'uhd', '4k', '8k') for cid in (a, b)):
+            continue
+        slots = {(p[0], p[1], normalized(p[2])) for p in primary[a]['programmes']}
+        evidence = {normalized(p[2]) for p in secondary[b]['programmes']
+                    if (p[0], p[1], normalized(p[2])) in slots and normalized(p[2])}
+        if len(evidence) < 2:
+            continue
+        shows, stats = combine_programmes(merged[a]['programmes'], merged[b]['programmes'])
+        merged[a]['programmes'] = shows
+        # Keep the secondary ID usable, retaining the primary schedule precedence.
+        merged[b]['programmes'] = list(shows)
+        report['cross_id_matches'] += 1
+        for field, value in stats.items():
+            report[field] += value
+    return merged, report

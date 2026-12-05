@@ -196,6 +196,18 @@ class AddonTests(unittest.TestCase):
         self.assertEqual({c.get('id') for c in world.findall('channel')}, {'station/0.nl', 'station.es'})
         self.assertEqual(report['worldwide_channels'], 2)
 
+    def test_discovery_only_accepts_regional_filenames(self):
+        html = '<a href="epg_ripper_NL1.xml.gz">NL</a><a href="epg_ripper_NL2.xml.gz">NL2</a><a href="epg_ripper_GB1.xml.gz">GB</a><a href="epg_ripper_ALL_SOURCES.xml.gz">all</a><a href="epg_ripper_PL1.xml.gz?token=x">bad</a>'
+        self.assertEqual(addon.discover_links(html, addon.SHARE_FILE),
+                         {'NL': ['epg_ripper_NL1.xml.gz', 'epg_ripper_NL2.xml.gz'],
+                          'UK': ['epg_ripper_GB1.xml.gz']})
+
+    def test_discovery_failure_keeps_configured_regions(self):
+        with patch.object(addon, 'fetch_index', side_effect=OSError):
+            plan = addon.discover_sources()
+        self.assertIn('NL', plan)
+        self.assertIn('PL', plan)
+
     def test_history_retains_only_completed_broadcasts(self):
         current = addon.parse(feed(), NOW)
         previous = addon.parse(feed(), NOW, history_days=7)

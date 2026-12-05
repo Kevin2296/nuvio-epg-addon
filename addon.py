@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 from html import escape
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 import io
 import json
 from pathlib import Path
@@ -19,7 +21,7 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from epg_fusion import combine_channels, combine_programmes, normalized
+from epg_fusion import combine_channels, combine_programmes, normalized, combine_regional_channels
 
 UTC = timezone.utc
 PAGE_SIZE = 100
@@ -84,6 +86,98 @@ REGIONS = {
     'LT': ('Litouwen', 'LT1', 'Europe/Vilnius'),
     'CY': ('Cyprus', 'CY1', 'Asia/Nicosia'),
 }
+
+
+EPGSHARE_ROOT = 'https://epgshare01.online/epgshare01/'
+INDEX_LIMIT = 4 * 1024 * 1024
+MAX_FEEDS_PER_REGION = 8
+SHARE_FILE = re.compile(r'epg_ripper_([A-Z]{2})([0-9]{1,3})?\\.xml\\.gz', re.I)
+PW_FILE = re.compile(r'epg_([A-Z]{2})\\.xml\\.gz', re.I)
+
+
+class FeedLinks(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            self.links.extend(value for key, value in attrs if key == 'href' and value)
+
+
+def discover_links(html, pattern):
+    """Extract names only, never trust an upstream index to choose a download host."""
+    parser = FeedLinks()
+    parser.feed(html)
+    result = defaultdict(set)
+    for link in parser.links:
+        parsed = urlsplit(link)
+        if parsed.query or parsed.fragment:
+            continue
+        filename = parsed.path.rsplit('/', 1)[-1]
+        match = pattern.fullmatch(filename)
+        if not match:
+            continue
+        region = match.group(1).upper()
+        region = 'UK' if region == 'GB' else region
+        result[region].add(filename)
+    return {region: sorted(names)[:MAX_FEEDS_PER_REGION] for region, names in result.items()}
+
+
+def fetch_index(url):
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
+        raw = response.read(INDEX_LIMIT + 1)
+    if len(raw) > INDEX_LIMIT:
+        raise ValueError('index size')
+    return raw.decode('utf-8', errors='replace')
+
+
+def register_region(region):
+    if region in REGIONS:
+        return
+    zone = 'UTC'
+    for filename in ('/usr/share/zoneinfo/zone1970.tab', '/usr/share/zoneinfo/zone.tab'):
+        try:
+            for line in Path(filename).read_text(encoding='utf-8').splitlines():
+                if line.startswith('#'):
+                    continue
+                columns = line.split('\\t')
+                if len(columns) >= 3 and region in columns[0].split(','):
+                    zone = columns[2]
+                    break
+        except OSError:
+            continue
+        if zone != 'UTC':
+            break
+    REGIONS[region] = (region, region + '1', zone)
+
+
+def discover_sources(*, include_pw=False):
+    """Keep configured feeds even if discovery fails; bound every region's fan-out."""
+    plan = {region: [EPGSHARE_ROOT + f'epg_ripper_{source}.xml.gz']
+            for region, (_, source, _) in REGIONS.items()}
+    try:
+        found = discover_links(fetch_index(EPGSHARE_ROOT), SHARE_FILE)
+    except (OSError, ValueError):
+        found = {}
+    for region, files in found.items():
+        register_region(region)
+        urls = plan.setdefault(region, [])
+        for filename in files:
+            url = EPGSHARE_ROOT + filename
+            if url not in urls and len(urls) < MAX_FEEDS_PER_REGION:
+                urls.append(url)
+    if include_pw:
+        try:
+            found = discover_links(fetch_index('https://epg.pw/xmltv.html'), PW_FILE)
+        except (OSError, ValueError):
+            found = {}
+        for region, files in found.items():
+            register_region(region)
+            # Fixed origin, no arbitrary links supplied by HTML.
+            plan.setdefault(region, []).extend('https://epg.pw/xmltv/' + name for name in files[:1])
+    return plan
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -491,7 +585,7 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     report['main_guide_regions'] = sorted(CATALOG_REGIONS)
     report['duplicate_xmltv_ids_first_source_wins'] = duplicate_ids
     manifest = {
-        'id': 'com.kevin2296.nuvio.epg', 'version': '1.2.1', 'name': 'Nuvio EPG · TV-gids',
+        'id': 'com.kevin2296.nuvio.epg', 'version': '1.3.0', 'name': 'Nuvio EPG · TV-gids',
         'description': 'Internationale tv-gids. Alleen gidsinformatie; geen IPTV-login of videostreams. '
                        'Gebruik de XMLTV-links uit de README voor de ingebouwde Live TV-gids.',
         'resources': ['catalog', 'meta', 'stream'], 'types': ['tv'], 'idPrefixes': ['kepg_'],
@@ -538,14 +632,43 @@ def publication_gate(report, previous, minimum_ratio=0.8):
         raise ValueError('publication quality gate: ' + ', '.join(failures))
 
 
-def generate(output: Path, now=None, supplements=None, *, history=False, previous_report=None):
+def generate(output: Path, now=None, supplements=None, *, history=False, previous_report=None, discovery=False, include_pw=False):
     now = now or datetime.now(UTC)
     status = {}
+    plan = discover_sources(include_pw=include_pw) if discovery else {
+        region: [EPGSHARE_ROOT + f'epg_ripper_{source}.xml.gz']
+        for region, (_, source, _) in REGIONS.items()}
+    for region in (previous_report or {}).get('regions', {}):
+        if re.fullmatch(r'[A-Z]{2}', region):
+            register_region(region)
+            plan.setdefault(region, [])
     def load_region(pair):
-        region, (_, source, _) = pair
+        region, urls = pair
         try:
-            raw = fetch(f'https://epgshare01.online/epgshare01/epg_ripper_{source}.xml.gz')
-            parsed = parse(raw, now)
+            parsed = None
+            successful = 0
+            for url in urls:
+                try:
+                    incoming = parse(fetch(url), now)
+                except Exception:
+                    continue
+                if parsed is None:
+                    parsed = incoming
+                else:
+                    channels, fusion = combine_regional_channels(parsed[0], incoming[0])
+                    parsed[1]['cross_id_matches'] = parsed[1].get('cross_id_matches', 0) + fusion['cross_id_matches']
+                    parsed = (channels, parsed[1])
+                successful += 1
+            if parsed is None:
+                raise ValueError('no usable programmes')
+            channels, counts = parsed
+            counts['channels_with_schedule'] = len(channels)
+            counts['channels_on_air_now'] = sum(any(p[0] <= now < p[1] for p in ch['programmes']) for ch in channels.values())
+            counts['channels_without_current_programme'] = len(channels) - counts['channels_on_air_now']
+            counts['channels_with_descriptions'] = sum(any(p[3] for p in ch['programmes']) for ch in channels.values())
+            counts['latest_programme_end'] = iso(max(p[1] for ch in channels.values() for p in ch['programmes']))
+            counts['sources_successful'] = successful
+            counts['sources_attempted'] = len(urls)
             if history:
                 try:
                     old = parse(fetch(BASE + '/epg/' + region.lower() + '.xml.gz'),
@@ -571,7 +694,7 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
     # outstanding downloads, consumed in original country order.
     with ThreadPoolExecutor(max_workers=4) as pool:
         pending = deque()
-        items = iter(REGIONS.items())
+        items = iter(plan.items())
         def queue_one():
             try:
                 item = next(items)
@@ -605,6 +728,8 @@ def main():
                         help='Local secondary XMLTV file; repeat for multiple feeds, never URLs')
     parser.add_argument('--history', action='store_true', help='Retain seven days of completed broadcasts')
     parser.add_argument('--previous-quality', type=Path, help='Previous trusted quality report for publication gate')
+    parser.add_argument('--discover', action='store_true', help='Discover additional regional EPGShare feeds')
+    parser.add_argument('--include-pw', action='store_true', help='Opt in to EPG.PW discovery after checking data rights')
     args = parser.parse_args()
     try:
         supplements = {}
@@ -619,7 +744,7 @@ def main():
             supplements.setdefault(region, []).append(path.read_bytes())
         previous = json.loads(args.previous_quality.read_text(encoding='utf-8')) if args.previous_quality else None
         report = generate(args.output, supplements=supplements, history=args.history,
-                          previous_report=previous)
+                          previous_report=previous, discovery=args.discover, include_pw=args.include_pw)
         print('Generated ' + str(sum(r['channels_with_schedule'] for r in report['regions'].values())) + ' guide channels')
     except Exception as error:
         if isinstance(error, ValueError) and str(error).startswith('publication quality gate: '):

@@ -113,3 +113,11 @@ Combineer op TrueNAS een eigen XMLTV-feed met regionale gidsen. Zie [Een privég
 ### v1.2.1: catch-up history and publication protection
 
 The scheduled generator retains completed broadcasts for up to seven days on channels with matching IDs and names. History grows as snapshots accumulate; no historical programmes are invented. The workflow rejects publication if an established region (at least five scheduled channels) loses more than 20% of scheduled or current-programme coverage against the previous snapshot. Regional provider outages can therefore delay publication until recovery or an explicitly reviewed baseline reset. Local generation without these options retains its previous behaviour.
+
+
+### v1.3: automatic regional feed discovery
+
+The scheduled build discovers additional EPGShare01 regional XMLTV filenames, merges compatible channel IDs, and retains the configured baseline if discovery fails. Newly discovered regions are listed in `epg/index.json`; legacy catalogs remain unchanged. No category filtering is added. EPG.PW discovery is opt-in (`--discover --include-pw`) pending verification of its download paths and redistribution terms; it is not enabled in the public workflow. Country feed selection on the TV requires a compatible Nuvio client update.
+
+
+Regional source fusion now also supports differing XMLTV IDs when a normalized station name is unique in both feeds and at least two distinct programme titles agree at exactly the same times. Both original IDs remain available. Ambiguous names and explicit non-quality variants are not cross-matched. PR validation is separated from publication concurrency.
