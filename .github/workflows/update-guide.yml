@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           git fetch --depth=1 origin epg-data
           git show FETCH_HEAD:public/quality.json > /tmp/epg-previous-quality.json
-          python3 addon.py --output public --history --previous-quality /tmp/epg-previous-quality.json
+          python3 addon.py --output public --discover --history --previous-quality /tmp/epg-previous-quality.json
       - name: Publish generated snapshot only
         shell: bash
         run: |
