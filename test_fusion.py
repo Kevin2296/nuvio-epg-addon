@@ -6,7 +6,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import addon
-from epg_fusion import combine_channels, combine_programmes, normalized
+from epg_fusion import combine_channels, combine_programmes, normalized, combine_regional_channels
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 
@@ -86,6 +86,27 @@ class FusionTests(unittest.TestCase):
             {'two': {'name': 'SBS 6', 'programmes': [p(1)]}})
         self.assertEqual(len(result), 2)
         self.assertEqual(stats['channels_added'], 1)
+
+    def test_regional_cross_id_requires_two_distinct_corroborating_titles(self):
+        primary = {'a.nl': {'name': 'SBS 6 HD', 'programmes': [p(0, 'Nieuws'), p(1, 'Sport')]}}
+        secondary = {'b.nl': {'name': 'SBS 6', 'programmes': [p(0, 'Nieuws'), p(1, 'Sport'), p(2, 'Film')]}}
+        merged, stats = combine_regional_channels(primary, secondary)
+        self.assertEqual(stats['cross_id_matches'], 1)
+        self.assertEqual(len(merged['a.nl']['programmes']), 3)
+        self.assertEqual(len(merged['b.nl']['programmes']), 3)
+        secondary['b.nl']['programmes'] = [p(0, 'Nieuws'), p(2, 'Film')]
+        merged, stats = combine_regional_channels(primary, secondary)
+        self.assertEqual(stats['cross_id_matches'], 0)
+        self.assertEqual(len(merged['a.nl']['programmes']), 2)
+
+    def test_regional_cross_id_rejects_plus_variants_and_ambiguous_names(self):
+        shows = [p(0, 'Nieuws'), p(1, 'Sport')]
+        a = {'a.nl': {'name': 'Channel', 'programmes': shows}}
+        b = {'b.nl': {'name': 'Channel+', 'programmes': shows}}
+        self.assertEqual(combine_regional_channels(a, b)[1]['cross_id_matches'], 0)
+        b['b.nl']['name'] = 'Channel'
+        b['c.nl'] = b['b.nl']
+        self.assertEqual(combine_regional_channels(a, b)[1]['cross_id_matches'], 0)
 
     def test_supplemental_xmltv_uses_real_description_and_future_days(self):
         with tempfile.TemporaryDirectory() as tmp:

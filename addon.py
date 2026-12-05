@@ -21,7 +21,7 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from epg_fusion import combine_channels, combine_programmes, normalized
+from epg_fusion import combine_channels, combine_programmes, normalized, combine_regional_channels
 
 UTC = timezone.utc
 PAGE_SIZE = 100
@@ -655,7 +655,8 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
                 if parsed is None:
                     parsed = incoming
                 else:
-                    channels, _ = combine_channels(parsed[0], incoming[0])
+                    channels, fusion = combine_regional_channels(parsed[0], incoming[0])
+                    parsed[1]['cross_id_matches'] = parsed[1].get('cross_id_matches', 0) + fusion['cross_id_matches']
                     parsed = (channels, parsed[1])
                 successful += 1
             if parsed is None:
