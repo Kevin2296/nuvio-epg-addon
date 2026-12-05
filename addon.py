@@ -91,8 +91,8 @@ REGIONS = {
 EPGSHARE_ROOT = 'https://epgshare01.online/epgshare01/'
 INDEX_LIMIT = 4 * 1024 * 1024
 MAX_FEEDS_PER_REGION = 8
-SHARE_FILE = re.compile(r'epg_ripper_([A-Z]{2})([0-9]{1,3})?\\.xml\\.gz', re.I)
-PW_FILE = re.compile(r'epg_([A-Z]{2})\\.xml\\.gz', re.I)
+SHARE_FILE = re.compile(r'epg_ripper_([A-Z]{2})([0-9]{1,3})?\.xml\.gz', re.I)
+PW_FILE = re.compile(r'epg_([A-Z]{2})\.xml\.gz', re.I)
 
 
 class FeedLinks(HTMLParser):
@@ -142,7 +142,7 @@ def register_region(region):
             for line in Path(filename).read_text(encoding='utf-8').splitlines():
                 if line.startswith('#'):
                     continue
-                columns = line.split('\\t')
+                columns = line.split('\t')
                 if len(columns) >= 3 and region in columns[0].split(','):
                     zone = columns[2]
                     break
