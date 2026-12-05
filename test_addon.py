@@ -72,6 +72,7 @@ class AddonTests(unittest.TestCase):
         self.assertEqual(len(self.read('catalog/tv/nl.json')['metas']), 100)
         self.assertEqual(len(self.read('catalog/tv/nl/skip=100.json')['metas']), 1)
         self.assertEqual(self.read('catalog/tv/nl/skip=101.json')['metas'], [])
+        self.assertEqual(self.read('catalog/tv/nl/skip=200.json')['metas'], [])
         left = self.read('catalog/tv/nl/date=2026-11-03&skip=100.json')
         right = self.read('catalog/tv/nl/skip=100&date=2026-11-03.json')
         self.assertEqual(left, right)
@@ -182,6 +183,18 @@ class AddonTests(unittest.TestCase):
         self.assertNotIn('es', [x['id'] for x in manifest['catalogs']])
         self.assertIn('ES', report['extended_xmltv_only'])
         self.assertEqual(report['combined_channels'], 1)
+        self.assertTrue((self.output / 'epg/world.xml.gz').exists())
+        self.assertIn('ES', self.read('epg/index.json')['regions'])
+
+    def test_worldwide_preserves_unique_international_ids(self):
+        root = ET.fromstring(feed())
+        root.find('channel').set('id', 'station.es')
+        for programme in root.findall('programme'):
+            programme.set('channel', 'station.es')
+        report = addon.build(self.output, {'NL': feed(), 'ES': ET.tostring(root)}, NOW)
+        world = ET.fromstring(gzip.decompress((self.output / 'epg/world.xml.gz').read_bytes()))
+        self.assertEqual({c.get('id') for c in world.findall('channel')}, {'station/0.nl', 'station.es'})
+        self.assertEqual(report['worldwide_channels'], 2)
 
     def test_sbs_abbreviation_only_when_unambiguous_in_dutch_feed(self):
         root = ET.fromstring(feed())

@@ -7,7 +7,7 @@ on:
     paths: [addon.py, epg_fusion.py, private_guide.py, test_addon.py, test_fusion.py, test_private_guide.py, .github/workflows/update-guide.yml]
   push:
     branches: [main]
-    paths: [addon.py, test_addon.py, .github/workflows/update-guide.yml]
+    paths: [addon.py, epg_fusion.py, private_guide.py, test_addon.py, test_fusion.py, test_private_guide.py, .github/workflows/update-guide.yml]
   schedule:
     # GitHub drops many scheduled runs on busy hours (only about one of four 6-hourly runs
     # actually ran). Asking every hour at quiet minutes keeps the guide at most a few hours old.
@@ -15,7 +15,7 @@ on:
     - cron: '53 */3 * * *'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: epg-publication
@@ -33,6 +33,8 @@ jobs:
         run: python3 -m unittest -v test_addon test_fusion test_private_guide
 
   generate:
+    permissions:
+      contents: write
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 35
