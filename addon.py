@@ -19,11 +19,12 @@ import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-from epg_fusion import combine_channels
+from epg_fusion import combine_channels, combine_programmes, normalized
 
 UTC = timezone.utc
 PAGE_SIZE = 100
 WINDOW_DAYS = 14
+HISTORY_DAYS = 7
 CATALOG_REGIONS = frozenset({'NL', 'BE', 'DE', 'PL', 'US', 'UK'})
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_XML = 160 * 1024 * 1024
@@ -143,7 +144,7 @@ def safe_detail(value: str, limit: int) -> str:
     return value[:limit]
 
 
-def parse(raw: bytes, now: datetime, *, include_empty: bool = False):
+def parse(raw: bytes, now: datetime, *, include_empty: bool = False, history_days: int = 0):
     """Return whitelisted channel names and valid schedules; never pass URLs through."""
     names, programmes = {}, defaultdict(list)
     end = now + timedelta(days=WINDOW_DAYS)
@@ -174,7 +175,7 @@ def parse(raw: bytes, now: datetime, *, include_empty: bool = False):
                 cid = node.get('channel', '')
                 if not title or not cid or len(cid) > 256 or stop <= start:
                     raise ValueError('programme')
-                if stop > now and start < end:
+                if stop > now - timedelta(days=history_days) and start < end:
                     # Preserve only plain textual XMLTV fields Nuvio actually understands.
                     # External icons, remote URLs and source-specific extensions stay private.
                     desc = safe_detail(text(node, 'desc', 1600), 600)
@@ -365,6 +366,9 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     base = base.rstrip('/')
     catalogs = []
     combined = {}
+    worldwide = {}
+    country_index = {}
+    duplicate_conflicts = 0
     duplicate_ids = 0
     report = {'generated_at': iso(now), 'window_hours': WINDOW_DAYS * 24,
               'window_days': WINDOW_DAYS, 'regions': {},
@@ -376,7 +380,7 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     for region, raw in feed_items:
         if region not in REGIONS:
             continue
-        channels, counts = parse(raw, now)
+        channels, counts = raw if isinstance(raw, tuple) else parse(raw, now)
         if supplements and region in supplements:
             raw_supplements = supplements[region]
             if isinstance(raw_supplements, bytes):
@@ -406,6 +410,18 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
                     combined[source_id] = {**item, 'region': region}
                 else:
                     duplicate_ids += 1
+        for source_id, item in channels.items():
+            previous = worldwide.get(source_id)
+            if previous is None:
+                worldwide[source_id] = {**item, 'region': region}
+            elif normalized(previous['name']) == normalized(item['name']):
+                shows, _ = combine_programmes(previous['programmes'], item['programmes'])
+                worldwide[source_id] = {**previous, 'programmes': shows}
+            else:
+                duplicate_conflicts += 1
+                # Preserve regional originals; never guess a conflicting global ID.
+        country_index[region] = {'url': base + '/epg/' + region.lower() + '.xml.gz',
+                                 'channels': len(channels), 'latest_programme_end': counts['latest_programme_end']}
         report['regions'][region] = counts
         slug = region.lower()
         (output / 'epg').mkdir(exist_ok=True)
@@ -435,7 +451,7 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
             write_json(output, f'stream/tv/{cid}.json', {'streams': []})
         # Standard discovery + EPG day pages, including exact terminal-page offsets.
         # A short page is not terminal in the addon protocol.
-        skips = list(range(0, len(metas), PAGE_SIZE)) + [len(metas)]
+        skips = list(range(0, len(metas), PAGE_SIZE)) + [len(metas), ((len(metas) + PAGE_SIZE - 1) // PAGE_SIZE) * PAGE_SIZE]
         for skip in dict.fromkeys(skips):
             page = metas[skip:skip + PAGE_SIZE]
             previews = [{k: v for k, v in meta.items() if k != 'videos'} for meta in page]
@@ -446,8 +462,12 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
             # Covers midnight crossings and the entire publication window.
             for offset in range(-1, WINDOW_DAYS + 2):
                 day = (now + timedelta(days=offset)).date()
-                start = datetime.combine(day, datetime.min.time(), tzinfo=UTC)
-                stop = start + timedelta(days=1)
+                try:
+                    zone = ZoneInfo(REGIONS[region][2])
+                except ZoneInfoNotFoundError:
+                    zone = UTC
+                start = datetime.combine(day, datetime.min.time(), tzinfo=zone).astimezone(UTC)
+                stop = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone).astimezone(UTC)
                 detailed = [{**meta, 'videos': [v for v in meta['videos']
                                               if v['endTime'] > iso(start) and v['startTime'] < iso(stop)]}
                             for meta in page]
@@ -460,13 +480,18 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     if not catalogs:
         raise ValueError('no healthy regions')
     write_xmltv(output / 'epg' / 'all.xml.gz', combined)
+    write_xmltv(output / 'epg' / 'world.xml.gz', worldwide)
+    report['worldwide_channels'] = len(worldwide)
+    report['worldwide_id_conflicts'] = duplicate_conflicts
+    write_json(output, 'epg/index.json', {'generated_at': iso(now), 'regions': country_index,
+               'world': base + '/epg/world.xml.gz', 'legacy': base + '/epg/all.xml.gz'})
     report['combined_channels'] = len(combined)
     report['international_regions_available'] = len(report['regions'])
     report['extended_xmltv_only'] = sorted(set(report['regions']) - CATALOG_REGIONS)
     report['main_guide_regions'] = sorted(CATALOG_REGIONS)
     report['duplicate_xmltv_ids_first_source_wins'] = duplicate_ids
     manifest = {
-        'id': 'com.kevin2296.nuvio.epg', 'version': '1.1.0', 'name': 'Nuvio EPG · TV-gids',
+        'id': 'com.kevin2296.nuvio.epg', 'version': '1.2.0', 'name': 'Nuvio EPG · TV-gids',
         'description': 'Internationale tv-gids. Alleen gidsinformatie; geen IPTV-login of videostreams. '
                        'Gebruik de XMLTV-links uit de README voor de ingebouwde Live TV-gids.',
         'resources': ['catalog', 'meta', 'stream'], 'types': ['tv'], 'idPrefixes': ['kepg_'],
@@ -481,20 +506,20 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
 
 def generate(output: Path, now=None, supplements=None):
     now = now or datetime.now(UTC)
-    feeds, status = {}, {}
+    status = {}
     def load_region(pair):
         region, (_, source, _) = pair
         try:
             raw = fetch(f'https://epgshare01.online/epgshare01/epg_ripper_{source}.xml.gz')
-            parse(raw, now)
-            return region, raw, 'fresh'
+            parsed = parse(raw, now)
+            return region, parsed, 'fresh'
         except Exception as error:
             # Do not log exception text: network errors might contain URL details.
             no_schedule = isinstance(error, ValueError) and str(error) == 'no usable programmes'
             try:
                 raw = fetch(BASE + '/epg/' + region.lower() + '.xml.gz')
-                parse(raw, now)
-                return region, raw, 'previous-public-snapshot'
+                parsed = parse(raw, now)
+                return region, parsed, 'previous-public-snapshot'
             except Exception:
                 return region, None, ('no-current-programmes' if no_schedule else 'unavailable')
 

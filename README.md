@@ -103,3 +103,8 @@ Geen officiële Nuvio- of Stremio-uitgave. Broncode: GPL-3.0, zie [LICENSE](LICE
 ## Privégids met meerdere bronnen
 
 Combineer op TrueNAS een eigen XMLTV-feed met regionale gidsen. Zie [Een privégids combineren voor Nuvio](PRIVATE_GUIDE.md) voor de beschikbare bronnen en voorbeelden.
+
+
+### v1.2: worldwide XMLTV discovery
+
+`epg/index.json` lists available country feeds and their maximum programme end. `epg/world.xml.gz` combines all successfully loaded regions; `epg/all.xml.gz` remains the legacy six-region guide for compatibility. Prefer individual region feeds on memory-constrained TV devices. Coverage depends on upstream sources; no channel category is filtered by this feature. Conflicting worldwide IDs retain their first entry, with originals available in country feeds. Ziggo/KPN imports require an independently authorised XMLTV export (local supplement); no provider authentication or scraping is added.
