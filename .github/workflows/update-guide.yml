@@ -44,7 +44,11 @@ jobs:
       - name: Test protocol, privacy and XML handling
         run: python3 -m unittest -v test_addon test_fusion test_private_guide
       - name: Generate public guide data
-        run: python3 addon.py --output public
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin epg-data
+          git show FETCH_HEAD:public/quality.json > /tmp/epg-previous-quality.json
+          python3 addon.py --output public --history --previous-quality /tmp/epg-previous-quality.json
       - name: Publish generated snapshot only
         shell: bash
         run: |

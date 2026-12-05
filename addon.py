@@ -491,7 +491,7 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     report['main_guide_regions'] = sorted(CATALOG_REGIONS)
     report['duplicate_xmltv_ids_first_source_wins'] = duplicate_ids
     manifest = {
-        'id': 'com.kevin2296.nuvio.epg', 'version': '1.2.0', 'name': 'Nuvio EPG · TV-gids',
+        'id': 'com.kevin2296.nuvio.epg', 'version': '1.2.1', 'name': 'Nuvio EPG · TV-gids',
         'description': 'Internationale tv-gids. Alleen gidsinformatie; geen IPTV-login of videostreams. '
                        'Gebruik de XMLTV-links uit de README voor de ingebouwde Live TV-gids.',
         'resources': ['catalog', 'meta', 'stream'], 'types': ['tv'], 'idPrefixes': ['kepg_'],
@@ -504,7 +504,41 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     return report
 
 
-def generate(output: Path, now=None, supplements=None):
+def retain_history(current, previous, now):
+    """Retain completed broadcasts without overriding fresh future listings."""
+    channels, counts = current
+    archived, _ = previous
+    retained = 0
+    for cid, item in archived.items():
+        target = channels.get(cid)
+        if target is None or normalized(target['name']) != normalized(item['name']):
+            continue
+        past = [p for p in item['programmes']
+                if now - timedelta(days=HISTORY_DAYS) < p[1] <= now]
+        target['programmes'], stats = combine_programmes(target['programmes'], past)
+        retained += stats['programmes_added']
+    counts['historical_programmes_added'] = retained
+    return channels, counts
+
+
+def publication_gate(report, previous, minimum_ratio=0.8):
+    """Reject major losses relative to a previously healthy published snapshot."""
+    failures = []
+    for region, old in previous.get('regions', {}).items():
+        baseline = old.get('channels_with_schedule', 0)
+        if baseline < 5:
+            continue
+        new = report['regions'].get(region, {})
+        if new.get('channels_with_schedule', 0) < baseline * minimum_ratio:
+            failures.append(region + ': channel coverage')
+        old_live = old.get('channels_on_air_now', 0)
+        if old_live >= 5 and new.get('channels_on_air_now', 0) < old_live * minimum_ratio:
+            failures.append(region + ': current programme coverage')
+    if failures:
+        raise ValueError('publication quality gate: ' + ', '.join(failures))
+
+
+def generate(output: Path, now=None, supplements=None, *, history=False, previous_report=None):
     now = now or datetime.now(UTC)
     status = {}
     def load_region(pair):
@@ -512,6 +546,13 @@ def generate(output: Path, now=None, supplements=None):
         try:
             raw = fetch(f'https://epgshare01.online/epgshare01/epg_ripper_{source}.xml.gz')
             parsed = parse(raw, now)
+            if history:
+                try:
+                    old = parse(fetch(BASE + '/epg/' + region.lower() + '.xml.gz'),
+                                now, history_days=HISTORY_DAYS)
+                    parsed = retain_history(parsed, old, now)
+                except (OSError, ValueError, EOFError, ET.ParseError):
+                    pass
             return region, parsed, 'fresh'
         except Exception as error:
             # Do not log exception text: network errors might contain URL details.
@@ -519,6 +560,8 @@ def generate(output: Path, now=None, supplements=None):
             try:
                 raw = fetch(BASE + '/epg/' + region.lower() + '.xml.gz')
                 parsed = parse(raw, now)
+                if history:
+                    parsed = retain_history(parsed, parse(raw, now, history_days=HISTORY_DAYS), now)
                 return region, parsed, 'previous-public-snapshot'
             except Exception:
                 return region, None, ('no-current-programmes' if no_schedule else 'unavailable')
@@ -546,8 +589,13 @@ def generate(output: Path, now=None, supplements=None):
                 if raw is not None:
                     yield region, raw
         # All-source failure leaves the existing published branch untouched.
-        return build(output, available_feeds(), now, source_status=status,
-                     supplements=supplements)
+        report = build(output, available_feeds(), now, source_status=status,
+                       supplements=supplements)
+        report['history_days'] = HISTORY_DAYS if history else 0
+        if previous_report is not None:
+            publication_gate(report, previous_report)
+        write_json(Path(output), 'quality.json', report)
+        return report
 
 
 def main():
@@ -555,6 +603,8 @@ def main():
     parser.add_argument('--output', type=Path, default=Path('public'))
     parser.add_argument('--supplement', action='append', default=[], metavar='REGION=FILE',
                         help='Local secondary XMLTV file; repeat for multiple feeds, never URLs')
+    parser.add_argument('--history', action='store_true', help='Retain seven days of completed broadcasts')
+    parser.add_argument('--previous-quality', type=Path, help='Previous trusted quality report for publication gate')
     args = parser.parse_args()
     try:
         supplements = {}
@@ -567,9 +617,13 @@ def main():
             if not path.is_file() or path.stat().st_size > MAX_COMPRESSED:
                 raise ValueError('supplement file missing or too large')
             supplements.setdefault(region, []).append(path.read_bytes())
-        report = generate(args.output, supplements=supplements)
+        previous = json.loads(args.previous_quality.read_text(encoding='utf-8')) if args.previous_quality else None
+        report = generate(args.output, supplements=supplements, history=args.history,
+                          previous_report=previous)
         print('Generated ' + str(sum(r['channels_with_schedule'] for r in report['regions'].values())) + ' guide channels')
-    except Exception:
+    except Exception as error:
+        if isinstance(error, ValueError) and str(error).startswith('publication quality gate: '):
+            print(str(error), file=sys.stderr)
         print('Generation failed; previous published snapshot must be retained', file=sys.stderr)
         return 1
     return 0

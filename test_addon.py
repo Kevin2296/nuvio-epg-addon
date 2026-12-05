@@ -196,6 +196,21 @@ class AddonTests(unittest.TestCase):
         self.assertEqual({c.get('id') for c in world.findall('channel')}, {'station/0.nl', 'station.es'})
         self.assertEqual(report['worldwide_channels'], 2)
 
+    def test_history_retains_only_completed_broadcasts(self):
+        current = addon.parse(feed(), NOW)
+        previous = addon.parse(feed(), NOW, history_days=7)
+        merged, counts = addon.retain_history(current, previous, NOW)
+        self.assertEqual(len(merged['station/0.nl']['programmes']), 4)
+        self.assertEqual(counts['historical_programmes_added'], 1)
+
+    def test_publication_gate_rejects_lost_country_or_current_coverage(self):
+        old = {'regions': {'NL': {'channels_with_schedule': 100, 'channels_on_air_now': 90}}}
+        with self.assertRaises(ValueError):
+            addon.publication_gate({'regions': {}}, old)
+        with self.assertRaises(ValueError):
+            addon.publication_gate({'regions': {'NL': {'channels_with_schedule': 100, 'channels_on_air_now': 50}}}, old)
+        addon.publication_gate({'regions': {'NL': {'channels_with_schedule': 90, 'channels_on_air_now': 85}}}, old)
+
     def test_sbs_abbreviation_only_when_unambiguous_in_dutch_feed(self):
         root = ET.fromstring(feed())
         root.find('channel').find('display-name').text = 'SBS 6'
