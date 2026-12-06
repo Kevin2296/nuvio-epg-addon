@@ -37,6 +37,21 @@ class FusionTests(unittest.TestCase):
         self.assertNotEqual(normalized('SBS'), normalized('SBS 6'))
         self.assertNotEqual(normalized('RTL 4'), normalized('RTL 5'))
 
+    def test_plus_variants_are_distinct_even_with_same_id(self):
+        self.assertNotEqual(normalized('Canal+ HD'), normalized('Canal HD'))
+        self.assertEqual(normalized('Canal+ HD'), normalized('Canal+'))
+        self.assertNotEqual(normalized('TVP 1 +1'), normalized('TVP 1 1'))
+        primary = {'same.id': {'name': 'Canal+', 'programmes': [p(0)]}}
+        secondary = {'same.id': {'name': 'Canal', 'programmes': [p(1)]}}
+        result, stats = combine_channels(primary, secondary)
+        self.assertEqual(result['same.id']['programmes'], [p(0)])
+        self.assertEqual(stats['channels_rejected_name_conflict'], 1)
+
+    def test_plus_in_programme_title_is_not_ignored(self):
+        shows, stats = combine_programmes([p(0, 'Sport+')], [p(0, 'Sport', 'Wrong description')])
+        self.assertEqual(shows, [p(0, 'Sport+')])
+        self.assertEqual(stats['overlap_conflicts'], 1)
+
     def test_exact_id_and_equivalent_name_enrich_and_fill_gap(self):
         source = {'same.id': {'name': 'RTL 4 HD', 'programmes': [p(0), p(2)]}}
         secondary = {'same.id': {'name': 'RTL 4', 'programmes': [
