@@ -15,6 +15,8 @@ QUALITY = re.compile(r'\b(?:hd|fhd|uhd|sd|4k|8k|hevc|backup|1080p|720p)\b', re.I
 def normalized(name: str) -> str:
     name = unicodedata.normalize('NFKD', name).casefold()
     name = ''.join(ch for ch in name if not unicodedata.combining(ch))
+    # Preserve premium/timeshift markers (e.g. Canal+ and TVP +1).
+    name = name.replace('+', ' plus ')
     name = QUALITY.sub(' ', name)
     return ''.join(ch for ch in name if ch.isalnum())
 
@@ -118,7 +120,7 @@ def combine_regional_channels(primary: dict, secondary: dict) -> tuple[dict, dic
 
     def identity(item):
         # A plus sign distinguishes timeshift and premium channel variants.
-        return normalized(item['name'].replace('+', ' plus '))
+        return normalized(item['name'])
 
     def index(channels):
         result = {}
