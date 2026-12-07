@@ -143,6 +143,25 @@ class AddonTests(unittest.TestCase):
         self.assertTrue((self.output / 'epg/nl.xml.gz').exists())
         self.assertFalse((self.output / 'epg/es.xml.gz').exists())
 
+    def test_weak_country_keeps_previous_guide_without_blocking_others(self):
+        custom_regions = {'NL': addon.REGIONS['NL'], 'ES': addon.REGIONS['ES']}
+        previous = {'regions': {'ES': {'channels_with_schedule': 100, 'channels_on_air_now': 90},
+                                'NL': {'channels_with_schedule': 1, 'channels_on_air_now': 1}}}
+        fetched = []
+        def fake_fetch(url):
+            fetched.append(url)
+            return gzip.compress(feed())
+        with patch.object(addon, 'REGIONS', custom_regions), patch.object(
+            addon, 'fetch', side_effect=fake_fetch
+        ):
+            report = addon.generate(self.output, NOW, previous_report=previous)
+        self.assertEqual(report['source_status']['NL'], 'fresh')
+        self.assertEqual(report['source_status']['ES'], 'previous-public-snapshot (quality gate)')
+        self.assertIn('ES', report['quality_gate_fallbacks'])
+        self.assertTrue(any(url.endswith('/epg/es.xml.gz') for url in fetched))
+        self.assertTrue((self.output / 'epg/nl.xml.gz').exists())
+        self.assertTrue((self.output / 'epg/es.xml.gz').exists())
+
     def test_all_source_failure_does_not_create_published_output(self):
         with patch.object(addon, 'fetch', side_effect=ValueError('do not log secret URL')):
             with self.assertRaises(ValueError): addon.generate(self.output, NOW)

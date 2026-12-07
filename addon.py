@@ -615,19 +615,28 @@ def retain_history(current, previous, now):
     return channels, counts
 
 
+def region_gate_failures(region, counts, previous, minimum_ratio=0.8):
+    """Compare ONE country with the previously healthy published snapshot."""
+    old = (previous or {}).get('regions', {}).get(region)
+    if not old:
+        return []
+    failures = []
+    baseline = old.get('channels_with_schedule', 0)
+    if baseline < 5:
+        return []
+    if counts.get('channels_with_schedule', 0) < baseline * minimum_ratio:
+        failures.append(region + ': channel coverage')
+    old_live = old.get('channels_on_air_now', 0)
+    if old_live >= 5 and counts.get('channels_on_air_now', 0) < old_live * minimum_ratio:
+        failures.append(region + ': current programme coverage')
+    return failures
+
+
 def publication_gate(report, previous, minimum_ratio=0.8):
     """Reject major losses relative to a previously healthy published snapshot."""
     failures = []
-    for region, old in previous.get('regions', {}).items():
-        baseline = old.get('channels_with_schedule', 0)
-        if baseline < 5:
-            continue
-        new = report['regions'].get(region, {})
-        if new.get('channels_with_schedule', 0) < baseline * minimum_ratio:
-            failures.append(region + ': channel coverage')
-        old_live = old.get('channels_on_air_now', 0)
-        if old_live >= 5 and new.get('channels_on_air_now', 0) < old_live * minimum_ratio:
-            failures.append(region + ': current programme coverage')
+    for region in previous.get('regions', {}):
+        failures += region_gate_failures(region, report['regions'].get(region, {}), previous, minimum_ratio)
     if failures:
         raise ValueError('publication quality gate: ' + ', '.join(failures))
 
@@ -642,6 +651,18 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
         if re.fullmatch(r'[A-Z]{2}', region):
             register_region(region)
             plan.setdefault(region, [])
+    def load_previous(region):
+        try:
+            raw = fetch(BASE + '/epg/' + region.lower() + '.xml.gz')
+            parsed = parse(raw, now)
+            if history:
+                parsed = retain_history(parsed, parse(raw, now, history_days=HISTORY_DAYS), now)
+            return parsed
+        except Exception:
+            return None
+
+    gate_fallbacks = {}
+
     def load_region(pair):
         region, urls = pair
         try:
@@ -680,14 +701,10 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
         except Exception as error:
             # Do not log exception text: network errors might contain URL details.
             no_schedule = isinstance(error, ValueError) and str(error) == 'no usable programmes'
-            try:
-                raw = fetch(BASE + '/epg/' + region.lower() + '.xml.gz')
-                parsed = parse(raw, now)
-                if history:
-                    parsed = retain_history(parsed, parse(raw, now, history_days=HISTORY_DAYS), now)
+            parsed = load_previous(region)
+            if parsed is not None:
                 return region, parsed, 'previous-public-snapshot'
-            except Exception:
-                return region, None, ('no-current-programmes' if no_schedule else 'unavailable')
+            return region, None, ('no-current-programmes' if no_schedule else 'unavailable')
 
     # Executor.map() submits all jobs eagerly on Python 3.11, potentially
     # retaining 52 large compressed results in memory. Maintain at most four
@@ -707,6 +724,18 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
             while pending:
                 region, raw, state = pending.popleft().result()
                 queue_one()
+                # Quality gate per country: one weak country never blocks the
+                # whole publication. It keeps its previous good guide instead;
+                # without one, the fresh (smaller) guide is still better than none.
+                if raw is not None and state == 'fresh':
+                    failures = region_gate_failures(region, raw[1], previous_report)
+                    if failures:
+                        gate_fallbacks[region] = failures
+                        kept = load_previous(region)
+                        if kept is not None:
+                            raw, state = kept, 'previous-public-snapshot (quality gate)'
+                        else:
+                            state = 'fresh (below quality gate, no previous snapshot)'
                 status[region] = state
                 print(region + ': ' + state, flush=True)
                 if raw is not None:
@@ -715,8 +744,7 @@ def generate(output: Path, now=None, supplements=None, *, history=False, previou
         report = build(output, available_feeds(), now, source_status=status,
                        supplements=supplements)
         report['history_days'] = HISTORY_DAYS if history else 0
-        if previous_report is not None:
-            publication_gate(report, previous_report)
+        report['quality_gate_fallbacks'] = gate_fallbacks
         write_json(Path(output), 'quality.json', report)
         return report
 
