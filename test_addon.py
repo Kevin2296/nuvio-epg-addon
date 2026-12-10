@@ -205,6 +205,22 @@ class AddonTests(unittest.TestCase):
         self.assertTrue((self.output / 'epg/world.xml.gz').exists())
         self.assertIn('ES', self.read('epg/index.json')['regions'])
 
+    def test_oversized_world_export_does_not_remove_other_downloads(self):
+        regions = {'NL': feed(), 'PL': feed(), 'DE': feed(), 'ES': feed()}
+        with patch.object(addon, 'MAX_WORLD_PUBLISH_BYTES', 1):
+            report = addon.build(self.output, regions, NOW)
+        self.assertFalse((self.output / 'epg/world.xml.gz').exists())
+        self.assertTrue((self.output / 'manifest.json').is_file())
+        index = json.loads((self.output / 'epg/index.json').read_text())
+        self.assertIsNone(index['world'])
+        self.assertFalse(index['world_status']['available'])
+        self.assertEqual(index['world_status']['reason'], 'publish_size_limit')
+        self.assertEqual(report['worldwide_publication'], index['world_status'])
+        self.assertTrue(index['legacy'].endswith('/epg/all.xml.gz'))
+        for name in ('nl', 'pl', 'de', 'es', 'all'):
+            with gzip.open(self.output / 'epg' / f'{name}.xml.gz', 'rb') as f:
+                self.assertIsNotNone(ET.parse(f).getroot().find('programme'))
+
     def test_worldwide_preserves_unique_international_ids(self):
         root = ET.fromstring(feed())
         root.find('channel').set('id', 'station.es')
@@ -214,6 +230,9 @@ class AddonTests(unittest.TestCase):
         world = ET.fromstring(gzip.decompress((self.output / 'epg/world.xml.gz').read_bytes()))
         self.assertEqual({c.get('id') for c in world.findall('channel')}, {'station/0.nl', 'station.es'})
         self.assertEqual(report['worldwide_channels'], 2)
+        index = json.loads((self.output / 'epg/index.json').read_text())
+        self.assertTrue(index['world'].endswith('/epg/world.xml.gz'))
+        self.assertTrue(index['world_status']['available'])
 
     def test_discovery_only_accepts_regional_filenames(self):
         html = '<a href="epg_ripper_NL1.xml.gz">NL</a><a href="epg_ripper_NL2.xml.gz">NL2</a><a href="epg_ripper_GB1.xml.gz">GB</a><a href="epg_ripper_ALL_SOURCES.xml.gz">all</a><a href="epg_ripper_PL1.xml.gz?token=x">bad</a>'

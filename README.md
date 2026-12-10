@@ -107,7 +107,7 @@ Combineer op TrueNAS een eigen XMLTV-feed met regionale gidsen. Zie [Een privég
 
 ### v1.2: worldwide XMLTV discovery
 
-`epg/index.json` lists available country feeds and their maximum programme end. `epg/world.xml.gz` combines all successfully loaded regions; `epg/all.xml.gz` remains the legacy six-region guide for compatibility. Prefer individual region feeds on memory-constrained TV devices. Coverage depends on upstream sources; no channel category is filtered by this feature. Conflicting worldwide IDs retain their first entry, with originals available in country feeds. Ziggo/KPN imports require an independently authorised XMLTV export (local supplement); no provider authentication or scraping is added.
+`epg/index.json` lists available country feeds and their maximum programme end. `epg/world.xml.gz` combines all successfully loaded regions when the compressed file is at most 95 MiB. If it exceeds that limit, the snapshot omits the optional file and `epg/index.json` reports `world: null` with `world_status.reason: publish_size_limit`. A client pinned to the world URL will need to select its country feeds when this happens. `epg/all.xml.gz` remains the legacy six-region guide, not a worldwide replacement. Prefer individual region feeds on memory-constrained TV devices. Coverage depends on upstream sources; no channel category is filtered by this feature. Conflicting worldwide IDs retain their first entry, with originals available in country feeds. Ziggo/KPN imports require an independently authorised XMLTV export (local supplement); no provider authentication or scraping is added.
 
 
 ### v1.2.1: catch-up history and publication protection
