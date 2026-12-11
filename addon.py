@@ -30,6 +30,8 @@ HISTORY_DAYS = 7
 CATALOG_REGIONS = frozenset({'NL', 'BE', 'DE', 'PL', 'US', 'UK'})
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_XML = 160 * 1024 * 1024
+# Keep the optional aggregate safely below GitHub's 100 MiB per-file limit.
+MAX_WORLD_PUBLISH_BYTES = 95 * 1024 * 1024
 BASE = 'https://raw.githubusercontent.com/Kevin2296/nuvio-epg-addon/epg-data/public'
 USER_AGENT = 'Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 REGIONS = {
@@ -574,11 +576,26 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     if not catalogs:
         raise ValueError('no healthy regions')
     write_xmltv(output / 'epg' / 'all.xml.gz', combined)
-    write_xmltv(output / 'epg' / 'world.xml.gz', worldwide)
+    world_path = output / 'epg' / 'world.xml.gz'
+    write_xmltv(world_path, worldwide)
+    world_bytes = world_path.stat().st_size
+    world_available = world_bytes <= MAX_WORLD_PUBLISH_BYTES
+    if not world_available:
+        print(f'Optional world guide too large to publish ({world_bytes} bytes); keeping country feeds and all.xml.gz',
+              file=sys.stderr)
+        world_path.unlink()
     report['worldwide_channels'] = len(worldwide)
     report['worldwide_id_conflicts'] = duplicate_conflicts
+    world_status = {
+        'available': world_available,
+        'bytes': world_bytes,
+        'limit_bytes': MAX_WORLD_PUBLISH_BYTES,
+        **({} if world_available else {'reason': 'publish_size_limit'}),
+    }
+    report['worldwide_publication'] = world_status
     write_json(output, 'epg/index.json', {'generated_at': iso(now), 'regions': country_index,
-               'world': base + '/epg/world.xml.gz', 'legacy': base + '/epg/all.xml.gz'})
+               'world': base + '/epg/world.xml.gz' if world_available else None,
+               'world_status': world_status, 'legacy': base + '/epg/all.xml.gz'})
     report['combined_channels'] = len(combined)
     report['international_regions_available'] = len(report['regions'])
     report['extended_xmltv_only'] = sorted(set(report['regions']) - CATALOG_REGIONS)

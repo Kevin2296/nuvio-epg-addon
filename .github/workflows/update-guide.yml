@@ -57,6 +57,11 @@ jobs:
           expected="$(git ls-remote --heads origin refs/heads/epg-data | cut -f1)"
           git checkout --orphan epg-data
           git rm -rf --ignore-unmatch .
+          oversized="$(find public -type f -size +100M -print)"
+          if [[ -n "$oversized" ]]; then
+            printf 'Refusing to replace the live snapshot: required output exceeds 100 MiB:\n%s\n' "$oversized" >&2
+            exit 1
+          fi
           git add --force public
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh public EPG snapshot'
           git push origin HEAD:refs/heads/epg-data --force-with-lease="refs/heads/epg-data:$expected"
