@@ -216,6 +216,10 @@ class AddonTests(unittest.TestCase):
         self.assertFalse(index['world_status']['available'])
         self.assertEqual(index['world_status']['reason'], 'publish_size_limit')
         self.assertEqual(report['worldwide_publication'], index['world_status'])
+        self.assertEqual({part['region'] for part in index['world_parts']}, set(regions))
+        self.assertEqual(index['world_parts_mode'], 'regional')
+        for part in index['world_parts']:
+            self.assertEqual(part['url'], index['regions'][part['region']]['url'])
         self.assertTrue(index['legacy'].endswith('/epg/all.xml.gz'))
         for name in ('nl', 'pl', 'de', 'es', 'all'):
             with gzip.open(self.output / 'epg' / f'{name}.xml.gz', 'rb') as f:
