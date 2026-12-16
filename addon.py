@@ -31,7 +31,7 @@ CATALOG_REGIONS = frozenset({'NL', 'BE', 'DE', 'PL', 'US', 'UK'})
 MAX_COMPRESSED = 32 * 1024 * 1024
 MAX_XML = 160 * 1024 * 1024
 # Keep the optional aggregate safely below GitHub's 100 MiB per-file limit.
-MAX_WORLD_PUBLISH_BYTES = 95 * 1024 * 1024
+MAX_WORLD_PUBLISH_BYTES = 90 * 1024 * 1024
 BASE = 'https://raw.githubusercontent.com/Kevin2296/nuvio-epg-addon/epg-data/public'
 USER_AGENT = 'Mozilla/5.0 (Linux; Android 12; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
 REGIONS = {
@@ -595,7 +595,10 @@ def build(output: Path, feeds, now: datetime, base=BASE, source_status=None, sup
     report['worldwide_publication'] = world_status
     write_json(output, 'epg/index.json', {'generated_at': iso(now), 'regions': country_index,
                'world': base + '/epg/world.xml.gz' if world_available else None,
-               'world_status': world_status, 'legacy': base + '/epg/all.xml.gz'})
+               'world_status': world_status, 'legacy': base + '/epg/all.xml.gz',
+               # Existing regional feeds are the worldwide partitions; no duplicate large blobs.
+               'world_parts': [{'region': code, **entry} for code, entry in sorted(country_index.items())],
+               'world_parts_mode': 'regional', 'world_parts_may_share_channel_ids': True})
     report['combined_channels'] = len(combined)
     report['international_regions_available'] = len(report['regions'])
     report['extended_xmltv_only'] = sorted(set(report['regions']) - CATALOG_REGIONS)
